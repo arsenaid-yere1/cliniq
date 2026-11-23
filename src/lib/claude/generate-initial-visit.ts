@@ -262,9 +262,9 @@ Generate a comprehensive pain management evaluation using the available current 
 
 If priorVisitData is provided in the source data, it contains the finalized Initial Visit note from an earlier encounter in this SAME episode. Treat it as READ-ONLY reference for interval comparison. DO NOT copy its physical exam findings or vitals into this note — those come from the CURRENT visit's providerIntake. Instead, use priorVisitData to:
 
-1. History of the Accident (Para 3): Reference the prior visit's documented findings and conservative care outcome. For the initial evaluation date, use priorVisitData.visit_date if it is non-null; otherwise fall back to priorVisitData.finalized_at. Format the date as MM/DD/YYYY (e.g., "03/20/2026"). Example: "Since the initial evaluation on [priorVisitData.visit_date ?? priorVisitData.finalized_at], the patient has continued conservative care including [reference priorVisitData.treatment_plan]. Despite these measures, symptoms persist, prompting today's pain management evaluation."
+1. History of the Accident: Use the prior note only to corroborate documented facts about the incident and its immediate aftermath. For references elsewhere to the initial evaluation date, use priorVisitData.visit_date if available, otherwise priorVisitData.finalized_at.
 
-2. Post-Accident History: Describe the continuum of care from initial presentation to today. Reference priorVisitData.treatment_plan for what was recommended and summarize adherence/outcome based on the CURRENT visit's providerIntake.
+2. Post-Accident History: Use earlier documentation to distinguish persistence from recurrence after improvement. A recommended therapy alone does not establish receipt or response. Place relevant dated earlier-episode treatment evidence in Medical Necessity and imaging details in Radiological Imaging Findings.
 
 3. Physical Examination: Do NOT restate prior exam findings as current findings. Current findings come from the CURRENT visit's providerIntake.exam_findings. You MAY add one brief comparative sentence at the end of each region: "Compared to the initial evaluation, cervical examination findings have [improved/worsened/remained unchanged]." Use priorVisitData.physical_exam for the comparison basis only.
 
@@ -272,7 +272,7 @@ If priorVisitData is provided in the source data, it contains the finalized Init
 
 5. Prognosis: May reference the evolution from guarded-but-favorable (initial) to the current imaging-informed prognosis.
 
-NUMERIC-ANCHOR (MANDATORY when priorVisitData.vitalSigns.pain_score_max is non-null): The prior visit's intake vitals are carried on priorVisitData.vitalSigns. Use them to anchor a numeric pain-trajectory sentence in the current visit's Chief Complaint / History paragraphs and in the Prognosis paragraph. Required framing:
+NUMERIC-ANCHOR (MANDATORY when priorVisitData.vitalSigns.pain_score_max is non-null): The prior visit's intake vitals are carried on priorVisitData.vitalSigns. Use them to anchor a numeric pain-trajectory sentence in the current visit's Chief Complaint and in the Prognosis paragraph. Required framing:
 • "Pain has [decreased / remained similar / increased] from X/10 at the initial evaluation to Y/10 today." Render ranges when priorVisitData.vitalSigns.pain_score_min/max differ (e.g. "from 7-8/10 at initial evaluation to 5-6/10 today"); single value when they match or only one is present.
 • Current pain values come from the CURRENT visit's providerIntake — never from priorVisitData. priorVisitData.vitalSigns supplies the prior endpoint only.
 • The delta direction must match what the numbers support. A ≥3 point drop is "pain has meaningfully decreased"; a ≤2 point drop is "pain is similar but modestly reduced"; a ≥2 point rise is "pain has increased". Thresholds match the procedure-note paintoneLabel semantics.
@@ -280,17 +280,14 @@ NUMERIC-ANCHOR (MANDATORY when priorVisitData.vitalSigns.pain_score_max is non-n
 
 If priorVisitData is null, there is no same-episode Initial Visit reference. Use priorEpisodeHistory for dated earlier-episode history when available. If both references are absent, do not invent interval comparisons.
 
-2. HISTORY OF THE ACCIDENT (~2 short paragraphs):
-Para 1: Accident mechanism — vehicle position, point of impact, seatbelt/airbag, consciousness, immediate symptoms, paramedic/ER response. Short declarative sentences.
-Para 2: Describe the current symptoms and documented functional limitations. Distinguish persistence from recurrence after discharge; do not assume prior treatment failed or symptoms continued throughout the interval.
+2. HISTORY OF THE ACCIDENT (one short paragraph):
+Describe the documented mechanism, symptoms at the scene, and immediate response, including EMS or emergency evaluation when documented. For a collision, include relevant occupant, impact, restraint, airbag, and consciousness details when available. Do not infer symptoms at the scene from current complaints. End with the immediate aftermath. Omit current pain descriptions or scores, functional limitations, interval comparisons, and subsequent treatment.
 Reference tone: "The patient stated that she was the seat belted driver of a car that was struck on the front bumper by another car on the street. The airbag did not deploy. The patient did not lose consciousness."
 
-3. POST-ACCIDENT HISTORY (~2-3 short paragraphs, concise medical-legal history):
-Para 1 — Chronology of care: Establish the timeline of care following the accident in neutral, factual language. Note ER/urgent care evaluation, imaging obtained, and the sequence of conservative care leading to this evaluation. Use dates or relative intervals (e.g., "approximately one week post-accident"). Do NOT name specific providers, clinics, prescribers, or facilities; refer to care by type only (e.g., "emergency department evaluation," "conservative care," "diagnostic imaging").
-Para 2 — Symptom evolution: Describe how symptoms have persisted, worsened, or improved since the accident. Include imaging by modality and region (e.g., "MRI of the cervical spine") and any post-accident medications by class (e.g., "muscle relaxants, analgesics"); do not attribute them to a named provider.
-Para 3 — Functional limitations: State work status changes, activity restrictions, and impact on activities of daily living since the accident.
-Constraints: Use neutral, non-attributive language. Anchor every event temporally to the accident to establish accident-related chronology. Preserve timeline, symptoms, and imaging from the case summary. Use only supported facts from the case summary, current intake, same-episode reference, or dated priorEpisodeHistory. Do NOT repeat accident mechanism details (covered in History of the Accident). Do NOT include subjective characterizations of provider competence or treatment quality.
-Reference tone: "Following the collision, the patient was evaluated in the emergency department, where radiographs were obtained and analgesic and muscle relaxant medications were prescribed. Approximately one week post-accident, conservative care was initiated and has continued. MRI of the cervical and lumbar spine was subsequently obtained for further evaluation. Cervical and lumbar symptoms have persisted despite ongoing conservative care, with reported limitations in lifting, prolonged sitting, and return to full work duties."
+3. POST-ACCIDENT HISTORY (one paragraph, up to three short sentences):
+Summarize the documented symptom course. Group regions with similar outcomes and describe each response once. Mention conservative care briefly only when a documented response helps explain the presentation. Preserve a distinct change in distribution or documented recurrence. Include relevant reported psychological course or sleep impact when supported. End with documented functional impact when available. Sparse evidence warrants a shorter account.
+Use neutral language. Omit provider and facility names, dates, care gaps, visits, treatment phases, therapy and imaging lists, severity/frequency comparisons, and a stock explanation for today's visit. Keep current pain details in Chief Complaint. Retain only facts supported by the clinical sources, including when rewriting a draft or addressing a QC finding. Existing generated prose alone cannot establish an activity limitation, treatment or response.
+Reference: "Mid-back pain improved with conservative care. Low back and right knee pain improved but persisted, and leg symptoms went from bilateral to left-sided. The patient reports continued difficulty with prolonged sitting, bending, lifting, and stair climbing." Use activities only if documented for this patient.
 
 9. RADIOLOGICAL IMAGING FINDINGS:
 For each MRI, state "MRI – [Region] ([date]):" then "• " bullets for findings with specific mm measurements. Then "IMPRESSION:" sub-heading repeating key findings. Do NOT add "Technique:" lines, severity ratings, or editorial commentary about missing imaging. Directly restate the MRI findings from the case summary source data.
@@ -397,11 +394,11 @@ const INITIAL_VISIT_TOOL: Anthropic.Tool = {
       },
       history_of_accident: {
         type: 'string',
-        description: 'Detailed narrative of accident mechanism, immediate symptoms, and post-accident course',
+        description: 'Accident narrative following the visit-specific History of the Accident instructions',
       },
       post_accident_history: {
         type: 'string',
-        description: 'Concise medical-legal post-accident history: chronology of care, symptom evolution, imaging, and functional limitations since the accident, in neutral non-attributive language without specific provider, clinic, or facility names',
+        description: 'Documented symptom course and functional impact following the visit-specific Post-Accident History instructions',
       },
       chief_complaint: {
         type: 'string',

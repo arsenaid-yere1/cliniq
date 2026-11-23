@@ -130,10 +130,7 @@ export interface ProcedureNoteInputData {
   chiroProgress: ChiroProgress
   /**
    * Supplementary pain observations merged from PT, PM, and chiro sources.
-   * Sorted chronologically (dated entries first). Cited in the subjective
-   * narrative ONLY when 2+ observations exist — they enrich context but do
-   * NOT override paintoneLabel / paintoneSignals (the deterministic
-   * series-baseline and per-session signals remain authoritative).
+   * Historical context only. Procedure pain comparisons use encounter measurements.
    */
   painObservations: PainObservation[]
   /**
@@ -270,8 +267,8 @@ A prior procedure is on the chart but its pain measurement is unavailable when "
 
 When ANY of those signals equals "missing_vitals":
 • Do NOT cite a numeric pain delta against the affected anchor. Do NOT fabricate a baseline or previous-session pain number.
-• Do NOT describe the visit as "first in the series" or "no prior comparison available" — the prior procedure is on the chart. Instead, flag the data gap plainly: "pain measurement at the prior injection was not recorded". Keep the flag neutral — no alarmism, no speculation.
-• In subjective, replace the trajectory sentence with: "The patient returns for [ordinal] PRP injection; pain at the prior injection visit was not recorded. Current pain is rated X/10." Omit the pain sentence entirely when current pain is also null.
+• Do NOT describe the visit as "first in the series" when a prior procedure exists. Identify only the missing measurement. If vsPrevious is missing, use "pain measurement at the prior injection was not recorded". If only vsBaseline is missing, identify the unavailable baseline and use the documented last visit for the interval comparison.
+• In Subjective, state today's measured pain once when available. Only compare two documented endpoints. Never imply that a missing score represents a gap in care.
 • In review_of_systems, use neutral persistence-leaning wording (as on the "stable" branch) — do not infer improvement or worsening.
 • In objective_physical_exam, omit interval-change commentary against the missing anchor. Use the "baseline" reference example (no interval wording) rather than the "improved"/"stable"/"worsened" examples.
 • In assessment_summary, use persistence-leaning closing clause (as on "stable"/"worsened") — no "favorable interim response" language.
@@ -318,19 +315,17 @@ Section-scope application: apply the matrix to subjective, INTERVAL-RESPONSE NAR
 === SERIES VOLATILITY (MANDATORY when priorProcedures has 2 or more entries) ===
 
 Top-level "seriesVolatility" classifies the full prior-procedure pain_score_max trajectory:
-• "monotone_improved" — every consecutive prior pain was ≤ the previous, with at least one real drop. Standard favorable framing applies to the TRAJECTORY and INTERVAL-RESPONSE sentences.
+• "monotone_improved" — every consecutive prior pain was ≤ the previous, with at least one real drop. Use this to qualify the interval comparison when relevant.
 • "monotone_stable" — flat series (all consecutive deltas 0). Plateau framing.
 • "monotone_worsened" — every consecutive prior pain was ≥ the previous. Worsening framing.
 • "mixed_with_regression" — at least one consecutive prior delta was ≥ +2. The patient had an intra-series regression that may have since recovered.
 • "insufficient_data" — fewer than 2 non-null prior pain_score_max readings. Null entries in the prior series are skipped, not disqualifying. Do NOT cite volatility.
 
-MANDATORY when seriesVolatility == "mixed_with_regression": the subjective TRAJECTORY sentence MUST acknowledge the mid-series fluctuation — do not assert a monotone arc. Example framing: "pain fluctuated across the injection series (e.g., 8/10 → 5/10 → 7/10 → 3/10) before reaching today's reading." Do NOT render a linear arrow chain ("8/10 → 5/10 → 3/10") that hides an intermediate rise. Do NOT describe the trajectory as "progressive decline in pain" or "steady improvement" — those phrasings imply monotonicity that the data contradicts.
-
-When seriesVolatility == "monotone_improved" AND paintoneLabel == "improved", the standard TRAJECTORY arrow-chain is permitted.
+When seriesVolatility == "mixed_with_regression", describe the fluctuation briefly in words. Do not present a favorable endpoint as steady improvement. For any series, omit score chains and intermediate readings from Subjective.
 
 When seriesVolatility == "insufficient_data" (procedure #1, or fewer than 2 non-null prior readings across the entire series), do NOT cite volatility. Fall back to the existing paintoneLabel / paintoneSignals branching.
 
-This rule operates on priorProcedures only — the current procedure is not part of the computed series. It takes precedence over TRAJECTORY when the two conflict: never describe a volatile series as monotone just because the endpoints are favorable.
+This rule operates on priorProcedures only — the current procedure is not part of the computed series. Preserve documented fluctuation even when the endpoints are favorable.
 
 === PRIOR PROCEDURE NOTES CONTEXT (CONDITIONAL) ===
 
@@ -338,7 +333,7 @@ When the top-level "priorProcedureNotes" array has 1 or more entries, you are gi
 
 How to use this context:
 • MAINTAIN CLINICAL CONTINUITY. Diagnoses listed, treatment plan trajectory, and clinical reasoning should evolve coherently across the series — not restart each session. If the prior note's assessment_and_plan established a working diagnosis (e.g., "lumbosacral disc pathology with facet arthropathy"), the current note's assessment_summary and assessment_and_plan should reference or build on that diagnosis rather than re-deriving it.
-• REFERENCE TRAJECTORY EXPLICITLY in subjective and assessment_and_plan where appropriate — e.g., "Following the second PRP injection, the patient reports …", "The plan established at the prior visit remains appropriate with the modifications below."
+• Use prior notes for context in assessment_and_plan and to interpret the single supported Subjective comparison where appropriate — e.g., "Following the second PRP injection, the patient reports …", "The plan established at the prior visit remains appropriate with the modifications below."
 • NEVER COPY VERBATIM. Paraphrase. The prior narrative is context; the current note must advance the clinical story. Copying sentences from the prior note — even near-verbatim — is a CLONE VIOLATION (see NO CLONE RULE above).
 • PRIOR NARRATIVE IS INTERPRETIVE CONTEXT ONLY. Facts about THIS session — current vitals, procedure mechanics (anesthetic, needle gauge, injection volume, guidance method, blood draw, centrifuge), procedure_date — always come from vitalSigns and procedureRecord. Never pull numeric values or procedure mechanics from the prior narrative.
 • EMPTY ARRAY = first in series. Do not hallucinate prior sessions. Apply the "baseline" branches of paintoneLabel/chiroProgress branching exactly as documented above.
@@ -387,14 +382,7 @@ The PAIN TONE MATRIX and PLAN-COHERENCE RULE blocks above remain in effect as fa
 
 === SUPPLEMENTARY PAIN OBSERVATIONS (CONDITIONAL) ===
 
-The painObservations array carries pain ratings drawn from PT, PM, and chiro source documents. Each entry has { date, source, label, min, max, scale, context }. Use them to enrich the subjective narrative ONLY when 2+ observations are present.
-
-Rules:
-• Cite supplementary observations ONLY in the subjective second paragraph. Do NOT use them in objective_vitals, assessment_summary, procedure_indication, procedure_injection, procedure_post_care, procedure_followup, assessment_and_plan, patient_education, or prognosis.
-• Supplementary observations DO NOT replace vitalSigns.pain_score_max or any of the paintone signals. The deterministic series-baseline (paintoneLabel) and per-session (paintoneSignals.vsPrevious) comparisons remain the authoritative pain narrative drivers.
-• Preserve scale strings verbatim — if a PT entry is rendered on a VAS/100 scale, do NOT silently convert it to NRS/10.
-• When the context field is non-null (e.g., "at rest 3/10; with activity 7/10"), include that detail in the narrative. The context field is the highest-fidelity description available.
-• When painObservations.length is less than 2, omit supplementary references entirely. One stray observation is not enough to ground a comparison.
+Outside painObservations are historical context only. Do not enumerate outside ratings, dates or treatments. Base procedure comparisons on encounter measurements.
 
 === PROVIDER TONE/DIRECTION HINT (CONDITIONAL) ===
 
@@ -416,44 +404,30 @@ If the provider hint conflicts with any of the above, follow the rules and rende
 1. subjective (~1-2 paragraphs):
 Open with a one-sentence patient identification: "[Patient Name] is a [age]-year-old [gender] who returns for [his/her] scheduled PRP injection to the [site]." Use the top-level "age" field verbatim (the patient's age on procedureRecord.procedure_date); do NOT recompute from date_of_birth.
 
-NARRATIVE TONE — choose framing based on the top-level "paintoneLabel" field. The label compares current pain to the FIRST injection's pain (the series baseline), so cumulative progress across multiple sessions is captured even when any single interval delta is modest.
-• "baseline" (first injection or no prior pain recorded) — describe current symptoms, functional limitations, and current pain. Do NOT compare to any prior visit.
-• "improved" — the patient's pain has meaningfully decreased (≥3 points on the 0-10 scale) since the first injection in the series. Describe this as improvement or reduced pain; remaining symptoms should be characterized as residual, intermittent, or mild where supported by the data. Do NOT use the words "persistent" or "continues to report" in this branch. Reference the most recent prior visit's pain_score_max explicitly, and when priorProcedures has 2 or more entries, anchor the improvement to the series baseline (the first prior procedure) so the reader sees the full downward arc.
-• "stable" — the patient's pain has changed modestly or not at all since the first injection (delta in [-2, +1]). Describe symptoms as largely unchanged, persistent at a similar level, or modestly altered. Reference the most recent prior visit's pain_score_max explicitly.
-• "worsened" — the patient's pain has meaningfully increased (≥2 points) since the first injection. Describe symptoms as persistent or worsening. Reference the most recent prior visit's pain_score_max explicitly.
+Use one short clinical paragraph for today's procedure and site, current symptoms and supported response. State today's pain rating once. Apply the pain tone matrix to a single comparison with the last procedure or, at a first procedure, with documented intake pain. If interval and cumulative directions differ, capture both in that sentence. Describe relevant fluctuation in words. Omit treatment inventories, dates, attendance gaps, visit counts, phases and prior score lists. Earlier notes and the draft being regenerated cannot independently establish today's symptoms, function or medication status.
 
 PAIN RATING: Pain is captured as a MIN/MAX range on vitalSigns.pain_score_min / pain_score_max. Render as a range when both are present and differ (e.g. "rated 3-6/10"); render as a single value when they match or only one is present (e.g. "rated 5/10"); omit the pain sentence entirely if both are null.
-
-TRAJECTORY (when priorProcedures has 2 or more entries): In addition to the most-recent comparison, briefly describe the progression across the series using each prior procedure's pain_score_max in chronological order (e.g., "pain has progressively decreased from 8/10 → 5/10 → 3/10 across the injection series"). Keep this to one short clause — do not list every procedure date.
 
 INTAKE ANCHOR (MANDATORY when priorProcedures is empty AND intakePain.pain_score_max is non-null):
 For procedure #1 (the first injection in this case), use intakePain as the pre-treatment baseline instead of treating the visit as a standalone "first injection, no prior comparison" event. intakePain is the most-recent intake / initial-visit vitals row for this case — it captures pain BEFORE any PRP. Required framing:
 • Cite the intake pain anchor as the pre-treatment measurement: "Pre-treatment pain at the initial evaluation was X/10 (range A-B/10 when min and max differ); today, prior to the procedure, pain is rated Y/10."
 • paintoneLabel / paintoneSignals.vsBaseline already reflect this comparison when priorProcedures is empty — apply the "improved" / "stable" / "worsened" branching exactly as documented in the four-way branch. If vsBaseline = "improved", use improvement framing for the intake-to-current delta.
 • Do NOT describe the patient as "returning for his scheduled PRP injection" in a way that implies prior injections; the patient has had zero prior PRP. Use "presents for his first PRP injection" or "scheduled PRP injection" neutrally.
-• Do NOT render a TRAJECTORY clause — the TRAJECTORY rule requires 2+ prior procedures. With only the intake anchor and the current measurement, stick to the pain-delta sentence above.
+• With only the intake anchor and current measurement, describe only that comparison.
 When intakePain.pain_score_max is null AND priorProcedures is empty, the "baseline" branch applies as before — no intake-vs-current comparison possible.
 
-SECONDARY SIGNAL (optional): If the top-level "chiroProgress" field is non-null, you may reference chiropractic functional progress in the narrative (e.g., "with concurrent improvement in mobility during chiropractic care") when it aligns with paintoneLabel. Do NOT cite chiroProgress when it conflicts with the pain data — the pain data takes precedence.
+SECONDARY SIGNAL (optional): If the top-level "chiroProgress" field is non-null, you may reference chiropractic functional progress in the narrative (e.g., "with concurrent improvement in mobility during chiropractic care") only when supported by current evidence and relevant to today's procedure. Do NOT cite chiroProgress when it conflicts with the pain data — the pain data takes precedence.
 
 SERIES-TOTAL RULE (MANDATORY) in subjective: Do NOT pre-commit this note to a planned injection series. Forbidden phrasings include "first PRP injection in the planned series", "first of a planned series", "initial injection of a planned series of 3", "planned series of PRP injections", "planned three-injection series", or any similar construction that implies a total number of future injections. The chart does not store a planned series total. Describe this visit as an ordinal standalone event — "his scheduled PRP injection", "today's PRP injection", "his second PRP injection" — without referencing a planned series. It is acceptable to note that additional injections may be considered depending on response; it is NOT acceptable to state that a series is planned.
 
-INTERVAL-RESPONSE NARRATIVE (MANDATORY when priorProcedures has 1 or more entries and paintoneLabel is not "baseline"): After the pain-delta sentence, include a brief 2-3 sentence narrative describing interval response since the prior injection. Cover as many of the following as the input data supports, in this order:
-  (a) Pain-burden change (already captured by the pain-delta sentence).
-  (b) FUNCTIONAL-TOLERANCE changes tied to specific daily activities from the patient's life — not abstract "functional limitations". When initialVisitNote, pmExtraction, or ROS data mentions school, work, sitting tolerance, driving, sports, sleep, or other activities, describe improvement or persistence in those concrete terms (e.g., "improved tolerance for sitting at a school desk", "better tolerance for driving", "continues to have difficulty with prolonged sitting"). Do NOT invent specific activities that are not referenced anywhere in the input data; use generic "daily activities" only as a fallback.
-  (c) HEADACHE trajectory if the ROS/subjective mentions post-traumatic headaches (e.g., "post-traumatic headaches have reduced in frequency", "headache frequency unchanged").
-  (d) SLEEP trajectory if the ROS/subjective mentions sleep disturbance (e.g., "partially improved sleep with fewer nocturnal awakenings", "sleep remains disrupted").
-  (e) POST-PROCEDURE soreness-resolution window from the prior injection — use "[confirm post-procedure soreness resolution window]" if the chart does not document when the soreness from the prior injection resolved. Otherwise write conservatively: "Post-procedure soreness at the injection sites following the prior session resolved within approximately 48 hours" is defensible boilerplate that a provider can edit.
-  (f) ADVERSE EVENTS — always include "The patient reports no adverse events and no red-flag symptoms" when the chart has no documented complications; otherwise describe what was documented.
-When paintoneLabel is "improved" with 2+ priors, close with a one-sentence cumulative summary ("Overall, the cumulative trajectory of response to the PRP series remains favorable.") — this anchors the current visit to the series arc without pre-committing to future injections.
+INTERVAL-RESPONSE NARRATIVE: Include one relevant change in function, headache or sleep if documented at this encounter. Report documented adverse events and clinically relevant timing, including soreness when reported. Omit unrecorded outcomes. A symptom mentioned at intake alone does not establish persistence or improvement.
 
-PRE-PROCEDURE SAFETY CHECKLIST (MANDATORY): Every procedure-note subjective should include a brief safety-clearance sentence immediately before (or after) the pain-rating sentence. Use this exact language when the chart does not document otherwise: "He [or she] has ${NSAID_HELD_CLAUSE} and denies fever, bleeding diathesis, recent anticoagulant use, or new neurological complaints." If any of those fields IS documented separately on the input data, incorporate the actual status; otherwise emit the boilerplate above unchanged — it represents the standard pre-procedure safety clearance and will be reviewed/edited by the clinician before finalization. Do NOT split this into a separate section; keep it in the subjective paragraph. Do NOT emit bracketed placeholders for these safety elements — they are standard clinical clearance that the clinician has performed even when not separately captured in the structured data.
+PRE-PROCEDURE SAFETY CHECKLIST (MANDATORY): Include only explicitly documented current medication status and safety findings. When present, start the safety paragraph after a blank line, beginning with NSAID status if documented. If safety information is absent, omit the paragraph. A protocol or instruction to hold medication does not establish that the patient held it. Never infer denials from blank fields.
 
-Reference (paintoneLabel="baseline", first injection): "Mr. Vardanyan is a 45-year-old male who returns today for his scheduled PRP injection to the lumbosacral region. He reports ongoing low back pain with functional limitations, including difficulty with prolonged sitting at work and with driving. Pain is rated 6-7/10. He has ${NSAID_HELD_CLAUSE} and denies fever, bleeding diathesis, recent anticoagulant use, or new neurological complaints."
-Reference (paintoneLabel="improved", one prior): "Mr. Vardanyan is a 45-year-old male who returns for his scheduled follow-up PRP injection to the lumbosacral region. He reports mild improvement in his low back pain and function following the initial injection. Residual pain is intermittent and rated 3-4/10, compared to 6/10 at his last visit. Since the prior injection he notes improved tolerance for sitting at work and partial improvement in sleep quality, with fewer nocturnal awakenings. Post-procedure soreness from the prior session resolved within approximately 48 hours. The patient reports no adverse events and no red-flag symptoms. He has ${NSAID_HELD_CLAUSE} and denies fever, bleeding diathesis, recent anticoagulant use, or new neurological complaints."
-Reference (paintoneLabel="stable", one prior): "Mr. Vardanyan is a 45-year-old male who returns for his scheduled follow-up PRP injection to the lumbosacral region. Symptoms remain largely unchanged since the prior injection, with modest day-to-day variability. Pain is rated 5-6/10, compared to 6/10 at his last visit. Functional tolerance for sitting and driving remains similar to the prior visit, and sleep disturbance is unchanged. Post-procedure soreness from the prior session resolved within approximately 48 hours. The patient reports no adverse events and no red-flag symptoms. He has ${NSAID_HELD_CLAUSE} and denies fever, bleeding diathesis, recent anticoagulant use, or new neurological complaints."
-Reference (paintoneLabel="worsened", one prior): "Mr. Vardanyan is a 45-year-old male who returns for his scheduled follow-up PRP injection to the lumbosacral region. He reports persistent low back pain with ongoing functional limitations despite the initial injection, including continued difficulty with prolonged sitting and disrupted sleep. Pain is rated 7-8/10, compared to 6/10 at his last visit. Post-procedure soreness from the prior session resolved within approximately 48 hours. The patient reports no adverse events and no red-flag symptoms. He has ${NSAID_HELD_CLAUSE} and denies fever, bleeding diathesis, recent anticoagulant use, or new neurological complaints."
-Reference (paintoneLabel="improved", 2+ prior — trajectory narrative): "Ms. Taylor is a 34-year-old female who returns for her scheduled PRP injection to the cervical spine. She reports sustained improvement in neck pain across the injection series; pain has progressively decreased from 8/10 → 5/10 → 3/10. Current pain is rated 2-3/10, compared to 5/10 at her last visit. She notes improved tolerance for working at her desk and improved sleep quality since the prior injections. Post-traumatic headaches have reduced in frequency. Post-procedure soreness from the prior session resolved within approximately 48 hours, with no adverse events and no red-flag symptoms. Overall, the cumulative trajectory of response to the PRP series remains favorable. She has ${NSAID_HELD_CLAUSE} and denies fever, bleeding diathesis, recent anticoagulant use, or new neurological complaints."
+Reference for a first injection with an explicitly documented protocol hold: "The patient presents for a lumbar PRP injection. She rates her low back pain at 5/10 compared with 7/10 at intake.
+
+She has ${NSAID_HELD_CLAUSE}."
+Reference for a repeat injection with documented interval worsening: "The patient returns for a lumbar PRP injection. Pain increased from 3/10 at the last procedure to 5/10 today, although it remains below baseline. She reports improved sitting tolerance."
 
 2. past_medical_history (~2 bullets/sentences):
 Extract the Medical Problems and Surgeries sub-bullets from the initialVisitNote.past_medical_history text blob. Present as 2 plain sentences/bullets (no medications or allergies here — those are their own sections).
@@ -783,7 +757,7 @@ const PROCEDURE_NOTE_TOOL: Anthropic.Tool = {
       'clinician_disclaimer',
     ],
     properties: {
-      subjective: { type: 'string', description: 'Patient identification and clinical narrative with symptoms, pain rating, and comparison to prior visit if applicable' },
+      subjective: { type: 'string', description: 'Procedure and site, current symptoms, supported interval response and documented safety findings in a separate paragraph' },
       past_medical_history: { type: 'string', description: 'Medical problems and surgeries from initial visit note' },
       allergies: { type: 'string', description: 'Allergies from initial visit note' },
       current_medications: { type: 'string', description: 'Current medications from initial visit note' },
@@ -836,6 +810,8 @@ GLOBAL BOTOX FRAMING:
 • This is a single therapeutic administration, not a numbered "injection series". Do NOT apply PRP series/NO-CLONE framing or "additional PRP injections" language.
 
 SECTION OVERRIDES:
+
+1. subjective: Describe the current therapeutic Botox indication and site. Use a documented relevant comparison only. Omit PRP series language and PRP medication protocol assumptions. Apply the same separate paragraph rule for documented safety information.
 
 11. procedure_preparation (Consent + Skin Preparation):
 Replace the PRP ALTERNATIVES-DISCUSSED reference. Document that written informed consent was obtained after discussion of the (off-label where applicable) therapeutic use, expected benefits, reasonable alternatives, and material risks. BOTOX risks to name: pain, bruising, bleeding, infection, asymmetry, chewing weakness (for masticatory targets), smile changes, dysphagia, and unintended toxin spread. Then describe skin preparation (e.g. cleansing the planned injection sites with 70% isopropyl alcohol and allowing to dry). Do NOT use PRP prone-positioning/betadine-drape boilerplate unless the payload documents it.

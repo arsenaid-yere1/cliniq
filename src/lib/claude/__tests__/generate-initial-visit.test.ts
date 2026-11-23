@@ -362,7 +362,11 @@ describe('previous episode prompt contract', () => {
     vi.mocked(callClaudeTool).mockResolvedValue({ data: { content: 'fresh' } } as never)
     await generateInitialVisitFromData(input, 'pain_evaluation_visit')
     await regenerateSection(input, 'pain_evaluation_visit', 'post_accident_history', 'old')
+    await regenerateSection(input, 'pain_evaluation_visit', 'post_accident_history', 'Difficulty squatting.', null, {}, { message: 'Remove unsupported activity.', rationale: null })
     for (const [options] of vi.mocked(callClaudeTool).mock.calls) {
+      expect(options.system).toContain('one paragraph, up to three short sentences')
+      expect(options.system).toContain('Existing generated prose alone cannot establish an activity limitation')
+      expect(options.system).not.toContain('Describe the continuum of care')
       expect(options.messages[0].content).toContain('Recovered; discharged')
       expect(options.messages[0].content).toContain('"source_id": "dis1"')
       expect(options.system).toContain('Successful discharge followed by recurrence is possible')

@@ -443,7 +443,7 @@ describe('SYSTEM_PROMPT — medico-legal editor pass (phases 1-5)', () => {
     // Must appear before the Reference (paintoneLabel="baseline") block so the
     // model reads the prohibition in the subjective instructions.
     const ruleIdx = system.indexOf('SERIES-TOTAL RULE (MANDATORY) in subjective')
-    const refIdx = system.indexOf('Reference (paintoneLabel="baseline", first injection)')
+    const refIdx = system.indexOf('Reference for a first injection')
     expect(ruleIdx).toBeGreaterThan(0)
     expect(refIdx).toBeGreaterThan(ruleIdx)
   })
@@ -658,60 +658,26 @@ describe('SYSTEM_PROMPT — medico-legal editor pass (phase 11)', () => {
     return opts.system as string
   }
 
-  // Phase 11A — interval-response narrative in subjective
-  it('subjective includes INTERVAL-RESPONSE NARRATIVE directive with all six components when priors exist', async () => {
-    const system = await capturePrompt(emptyInput)
-    expect(system).toContain('INTERVAL-RESPONSE NARRATIVE (MANDATORY when priorProcedures has 1 or more entries and paintoneLabel is not "baseline")')
-    // The six components (a)-(f) must all be named
-    expect(system).toContain('(a) Pain-burden change')
-    expect(system).toContain('(b) FUNCTIONAL-TOLERANCE')
-    expect(system).toContain('(c) HEADACHE trajectory')
-    expect(system).toContain('(d) SLEEP trajectory')
-    expect(system).toContain('(e) POST-PROCEDURE soreness-resolution window')
-    expect(system).toContain('(f) ADVERSE EVENTS')
-    // Cumulative-trajectory closer for 2+ priors
-    expect(system).toContain('cumulative trajectory of response to the PRP series remains favorable')
-  })
-
-  it('subjective INTERVAL-RESPONSE guards against fabricating specific activities not in the input', async () => {
-    const system = await capturePrompt(emptyInput)
-    expect(system).toContain('Do NOT invent specific activities that are not referenced anywhere in the input data')
-  })
-
-  // Phase 11B — pre-procedure safety checklist
-  it('subjective includes PRE-PROCEDURE SAFETY CHECKLIST directive with standard boilerplate', async () => {
-    const system = await capturePrompt(emptyInput)
-    expect(system).toContain('PRE-PROCEDURE SAFETY CHECKLIST (MANDATORY)')
-    expect(system).toContain(nsaidHeldPreProcedureClause())
-    expect(system).toContain('denies fever, bleeding diathesis, recent anticoagulant use, or new neurological complaints')
-    // Do NOT emit bracketed placeholders for these elements
-    expect(system).toContain('Do NOT emit bracketed placeholders for these safety elements')
-  })
-
-  it('subjective reference examples all include the pre-procedure safety clearance sentence', async () => {
-    const system = await capturePrompt(emptyInput)
-    // Restrict the search to the subjective section so we don't pick up an
-    // identical sentence somewhere else.
-    const sStart = system.indexOf('1. subjective')
-    const sEnd = system.indexOf('2. past_medical_history')
-    expect(sStart).toBeGreaterThan(0)
-    expect(sEnd).toBeGreaterThan(sStart)
-    const sBlock = system.slice(sStart, sEnd)
-    // Count occurrences of the safety-clearance sentence stem — once per
-    // reference example (baseline, improved/1-prior, stable, worsened,
-    // improved/2+-prior) = 5 occurrences.
-    const clause = nsaidHeldPreProcedureClause()
-    const escaped = clause.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-    const matches = sBlock.match(new RegExp(escaped, 'g')) ?? []
-    expect(matches.length).toBeGreaterThanOrEqual(5)
-  })
-
-  // Phase 11C — ADL-specific functional descriptors
-  it('subjective interval-response lists concrete daily-activity anchors to use', async () => {
-    const system = await capturePrompt(emptyInput)
-    // The FUNCTIONAL-TOLERANCE clause names the kinds of activities the
-    // narrative should anchor to, when the input data supports them.
-    expect(system).toMatch(/school, work, sitting tolerance, driving, sports, sleep/)
+  it.each(['prp', 'botox'] as const)('uses concise, evidence-based Subjective instructions for %s generation and repair', async (type) => {
+    const input = {
+      ...emptyInput,
+      procedureRecord: { ...emptyInput.procedureRecord, procedure_type: type },
+      caseSummary: {
+        chief_complaint: null, imaging_findings: null, suggested_diagnoses: null,
+        prior_treatment: { gaps: ['Six weeks between therapy visits'] }, symptoms_timeline: null,
+      },
+    }
+    await capturePrompt(input)
+    await regenerateProcedureNoteSection(input, 'subjective', 'A long treatment timeline.')
+    await regenerateProcedureNoteSection(input, 'subjective', 'A long treatment timeline.', null, {}, { message: 'Correct the documented response.', rationale: null })
+    for (const [options] of vi.mocked(callClaudeTool).mock.calls) {
+      expect(options.system).toContain('Omit treatment inventories, dates, attendance gaps')
+      expect(options.system).toContain('Report documented adverse events')
+      expect(options.system).toContain('If safety information is absent, omit the paragraph')
+      expect(options.system).toContain(`\n\nShe has ${nsaidHeldPreProcedureClause()}`)
+      expect(options.system).not.toContain('otherwise emit the boilerplate')
+      if (type === 'botox') expect(options.system).toContain('Omit PRP series language')
+    }
   })
 
   // Phase 11D — post-procedure monitoring paragraph
@@ -1103,17 +1069,10 @@ describe('SERIES VOLATILITY (procedure)', () => {
     expect(system).toContain('"insufficient_data"')
   })
 
-  it('forbids linear arrow chains and monotone framing on mixed_with_regression', async () => {
+  it('preserves mixed response without listing intermediate readings', async () => {
     const system = await capturePrompt(emptyInput)
-    expect(system).toContain('Do NOT render a linear arrow chain')
-    expect(system).toContain('progressive decline in pain')
-    expect(system).toContain('steady improvement')
-    expect(system).toContain('fluctuated across the injection series')
-  })
-
-  it('allows arrow-chain TRAJECTORY only when monotone_improved + paintoneLabel improved', async () => {
-    const system = await capturePrompt(emptyInput)
-    expect(system).toContain('When seriesVolatility == "monotone_improved" AND paintoneLabel == "improved", the standard TRAJECTORY arrow-chain is permitted')
+    expect(system).toContain('describe the fluctuation briefly in words')
+    expect(system).toContain('omit score chains and intermediate readings from Subjective')
   })
 
   it('falls back to existing branching on insufficient_data', async () => {
