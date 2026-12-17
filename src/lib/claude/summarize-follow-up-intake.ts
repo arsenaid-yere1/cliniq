@@ -1,4 +1,5 @@
 import 'server-only'
+import { followUpIntakeModel } from './extraction-config'
 import { z } from 'zod'
 import { anthropic, callClaudeTool } from './client'
 
@@ -41,7 +42,7 @@ export async function summarizeFollowUpIntake(source: IntakeSummaryInput) {
   const hasContext = !!(source.previousVisit?.response.trim() || source.previousVisit?.plan.trim() || source.previousDischarge?.text.trim())
   if (!hasComplaint && !hasContext && source.procedures.length === 0) return { data: { chiefComplaint: '', intervalHistory: '' } }
   return callClaudeTool<IntakeSummary>({
-    model: 'claude-sonnet-4-6', maxTokens: 1000,
+    model: followUpIntakeModel(), maxTokens: 1000,
     system: INTAKE_SUMMARY_PROMPT,
     tools: [{
       name: 'summarize_follow_up_intake',

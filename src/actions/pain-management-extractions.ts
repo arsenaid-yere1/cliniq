@@ -1,5 +1,6 @@
 'use server'
 
+import { pdfExtractionModel } from '@/lib/claude/extraction-config'
 import { createClient } from '@/lib/supabase/server'
 import { revalidatePath } from 'next/cache'
 import { extractPainManagementFromPdf } from '@/lib/claude/extract-pain-management'
@@ -118,7 +119,7 @@ async function updateExtractionSuccess(
     diagnoses: data.diagnoses,
     treatment_plan: data.treatment_plan,
     diagnostic_studies_summary: data.diagnostic_studies_summary,
-    ai_model: 'claude-sonnet-4-6',
+    ai_model: pdfExtractionModel(),
     ai_confidence: data.confidence,
     extraction_notes: data.extraction_notes,
     raw_ai_response: result.rawResponse ?? null,

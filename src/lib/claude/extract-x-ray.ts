@@ -1,3 +1,4 @@
+import { pdfExtractionModel } from '@/lib/claude/extraction-config'
 import Anthropic from '@anthropic-ai/sdk'
 import { callClaudeTool } from '@/lib/claude/client'
 import { xRayExtractionResponseSchema, type XRayExtractionResult } from '@/lib/validations/x-ray-extraction'
@@ -89,7 +90,7 @@ export async function extractXRayFromPdf(pdfBase64: string): Promise<{
   error?: string
 }> {
   return callClaudeTool<XRayExtractionResult[]>({
-    model: 'claude-sonnet-4-6',
+    model: pdfExtractionModel(),
     maxTokens: 4096,
     system: SYSTEM_PROMPT,
     tools: [EXTRACTION_TOOL],

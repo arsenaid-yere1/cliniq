@@ -1,5 +1,6 @@
 'use server'
 
+import { pdfExtractionModel } from '@/lib/claude/extraction-config'
 import { createClient } from '@/lib/supabase/server'
 import { revalidatePath } from 'next/cache'
 import { extractCtScanFromPdf } from '@/lib/claude/extract-ct-scan'
@@ -131,7 +132,7 @@ async function insertMultiRegionExtractions(
       reason_for_study: report.reason_for_study,
       findings: report.findings,
       impression_summary: report.impression_summary,
-      ai_model: 'claude-sonnet-4-6',
+      ai_model: pdfExtractionModel(),
       ai_confidence: report.confidence,
       extraction_notes: report.extraction_notes,
       raw_ai_response: result.rawResponse ?? null,

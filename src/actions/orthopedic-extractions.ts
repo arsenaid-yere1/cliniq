@@ -1,5 +1,6 @@
 'use server'
 
+import { pdfExtractionModel } from '@/lib/claude/extraction-config'
 import { createClient } from '@/lib/supabase/server'
 import { revalidatePath } from 'next/cache'
 import { extractOrthopedicFromPdf } from '@/lib/claude/extract-orthopedic'
@@ -134,7 +135,7 @@ async function updateExtractionSuccess(
     diagnostics: data.diagnostics,
     diagnoses: data.diagnoses,
     recommendations: data.recommendations,
-    ai_model: 'claude-sonnet-4-6',
+    ai_model: pdfExtractionModel(),
     ai_confidence: data.confidence,
     extraction_notes: data.extraction_notes,
     raw_ai_response: result.rawResponse ?? null,

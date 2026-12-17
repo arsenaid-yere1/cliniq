@@ -1,3 +1,4 @@
+import { pdfExtractionModel } from '@/lib/claude/extraction-config'
 import Anthropic from '@anthropic-ai/sdk'
 import { callClaudeTool } from '@/lib/claude/client'
 import { orthopedicExtractionResultSchema, type OrthopedicExtractionResult } from '@/lib/validations/orthopedic-extraction'
@@ -227,7 +228,7 @@ export async function extractOrthopedicFromPdf(pdfBase64: string): Promise<{
   error?: string
 }> {
   return callClaudeTool<OrthopedicExtractionResult>({
-    model: 'claude-sonnet-4-6',
+    model: pdfExtractionModel(),
     maxTokens: 16384,
     system: SYSTEM_PROMPT,
     tools: [EXTRACTION_TOOL],

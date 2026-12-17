@@ -1,3 +1,4 @@
+import { pdfExtractionModel } from '@/lib/claude/extraction-config'
 import Anthropic from '@anthropic-ai/sdk'
 import { callClaudeTool } from '@/lib/claude/client'
 import { chiroExtractionResultSchema, type ChiroExtractionResult } from '@/lib/validations/chiro-extraction'
@@ -184,7 +185,7 @@ export async function extractChiroFromPdf(pdfBase64: string): Promise<{
   error?: string
 }> {
   return callClaudeTool<ChiroExtractionResult>({
-    model: 'claude-sonnet-4-6',
+    model: pdfExtractionModel(),
     maxTokens: 16384,
     system: SYSTEM_PROMPT,
     tools: [EXTRACTION_TOOL],

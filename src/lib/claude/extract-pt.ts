@@ -1,3 +1,4 @@
+import { pdfExtractionModel } from '@/lib/claude/extraction-config'
 import Anthropic from '@anthropic-ai/sdk'
 import { callClaudeTool } from '@/lib/claude/client'
 import { ptExtractionResultSchema, type PtExtractionResult } from '@/lib/validations/pt-extraction'
@@ -299,7 +300,7 @@ export async function extractPtFromPdf(pdfBase64: string): Promise<{
   error?: string
 }> {
   return callClaudeTool<PtExtractionResult>({
-    model: 'claude-sonnet-4-6',
+    model: pdfExtractionModel(),
     maxTokens: 4096,
     system: SYSTEM_PROMPT,
     tools: [EXTRACTION_TOOL],

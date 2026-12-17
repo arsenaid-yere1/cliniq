@@ -1,5 +1,15 @@
 # Haiku 5.5 trials and Opus 5.5 Quality Review Implementation Plan
 
+## All-user production trial requested after verification
+
+The owner selected option 3 for all users before blinded comparison. This supersedes the earlier deployment sequence for this trial. Clinical equivalence and savings remain unverified. Leave the independent reference approvals empty and paid comparison jobs disabled.
+
+1. Verify both model IDs and the existing Quality Review migration. Use separate server flags for all seven PDF extractors, follow-up intake and both QC paths. Keep clinical note primaries on Opus 4.6, existing fallbacks, tools and the V3 selector unchanged.
+2. Match stored PDF labels to the configured request model. Exercise both settings offline, including independent rollback and note isolation. Check the release diff and build.
+3. Set only production flags, deploy and verify the release and login. Remove the affected flag and redeploy to revert future requests. For immediate rollback promote the prior deployment of df9150a. Inspect outputs against sources before clinical reliance. No retrospective rewriting.
+
+The production settings are `PDF_EXTRACTION_HAIKU_55_ENABLED` and `FOLLOW_UP_INTAKE_HAIKU_55_ENABLED` in `src/lib/claude/extraction-config.ts`, plus `QUALITY_REVIEW_OPUS_55_ENABLED` in `src/lib/qc/review-config.ts`. Each requires the exact string `true`. The prior migration 20261217230500 was verified in production. The production build with all switches enabled, scoped ESLint, type checking and the offline suite passed (2,692 tests, 13 skipped). These checks establish routing only.
+
 ## Verification corrections, December 17
 
 These steps supersede the original rollout assumptions. Keep all current production defaults and run only offline verification during this revision.

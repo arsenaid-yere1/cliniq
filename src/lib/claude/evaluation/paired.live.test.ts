@@ -2,6 +2,11 @@ import { expect, it, vi } from 'vitest'
 import type { CallClaudeToolOptions } from '../client'
 import { instrument, runPairs, type Arm, type Fixture } from './paired-runner'
 
+// Always start from the baseline request before instrument selects each paired arm.
+vi.mock('../extraction-config', () => ({
+  pdfExtractionModel: () => 'claude-sonnet-4-6',
+  followUpIntakeModel: () => 'claude-sonnet-4-6',
+}))
 let current: Arm | undefined
 vi.mock('../../qc/review-config', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../qc/review-config')>()),

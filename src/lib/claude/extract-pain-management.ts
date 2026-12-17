@@ -1,3 +1,4 @@
+import { pdfExtractionModel } from '@/lib/claude/extraction-config'
 import Anthropic from '@anthropic-ai/sdk'
 import { callClaudeTool } from '@/lib/claude/client'
 import { painManagementExtractionResultSchema, type PainManagementExtractionResult } from '@/lib/validations/pain-management-extraction'
@@ -218,7 +219,7 @@ export async function extractPainManagementFromPdf(pdfBase64: string): Promise<{
   error?: string
 }> {
   return callClaudeTool<PainManagementExtractionResult>({
-    model: 'claude-sonnet-4-6',
+    model: pdfExtractionModel(),
     maxTokens: 16384,
     system: SYSTEM_PROMPT,
     tools: [EXTRACTION_TOOL],
