@@ -2,6 +2,7 @@ import { vi, type Mock } from 'vitest'
 import Anthropic from '@anthropic-ai/sdk'
 
 interface ToolUseResponseSpec {
+  model?: string
   toolName: string
   input: Record<string, unknown>
   usage?: Partial<Anthropic.Messages.Usage>
@@ -12,7 +13,7 @@ export function mockToolUseResponse(spec: ToolUseResponseSpec): Anthropic.Messag
     id: 'msg_test',
     type: 'message',
     role: 'assistant',
-    model: 'claude-sonnet-4-6',
+    model: spec.model ?? 'claude-sonnet-4-6',
     stop_reason: 'tool_use',
     stop_sequence: null,
     content: [

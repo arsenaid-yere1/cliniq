@@ -1,4 +1,5 @@
 import 'server-only'
+import { isReviewServingModel } from './review-config'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import type { Database, Json } from '@/types/database'
 import { generateGroundedQualityReview } from '@/lib/claude/generate-quality-review'
@@ -61,6 +62,7 @@ export async function publishGroundedReview(client: Client,caseId: string,episod
   const generated = await generateGroundedQualityReview(snapshot,keys => onProgress?.(keys.length))
   await checkLease()
   if (generated.error || !generated.data) throw new Error(generated.error ?? 'Review generation failed')
+  if (!isReviewServingModel(generated.servingModel)) throw new Error('Unrecognized Quality Review serving model')
   const deterministic = validateReviewSnapshot(snapshot)
   for (const finding of deterministic) {
     const error = validateGroundedFinding(finding,snapshot,'deterministic')
@@ -80,7 +82,7 @@ export async function publishGroundedReview(client: Client,caseId: string,episod
     reconciled.transitions.push(...await recurringAfterNondetection(client,caseId,episodeId,findings,previousFindings,new Date().toISOString()))
     const assessment = deriveReviewAssessment(findings,reconciled.overrides,coverage.complete,f => (f as {key:string}).key)
     await checkLease()
-    const published = await reviewOperation(client,'publish',caseId,episodeId,{run_id:runId,expected_review_id:previous?.id ?? null,expected_updated_at:previous?.updated_at ?? null,findings,finding_overrides:reconciled.overrides,...assessment,coverage,source_hash:reviewSourceHash(snapshot),source_versions:snapshot.versions,transitions:reconciled.transitions})
+    const published = await reviewOperation(client,'publish',caseId,episodeId,{run_id:runId,ai_model:generated.servingModel,expected_review_id:previous?.id ?? null,expected_updated_at:previous?.updated_at ?? null,findings,finding_overrides:reconciled.overrides,...assessment,coverage,source_hash:reviewSourceHash(snapshot),source_versions:snapshot.versions,transitions:reconciled.transitions})
     if (published.conflict === true) continue
     if (typeof published.id !== 'string') throw new Error('Publication did not return a review ID')
     return {id:published.id,findings}

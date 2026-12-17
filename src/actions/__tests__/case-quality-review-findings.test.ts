@@ -74,6 +74,8 @@ describe('specific Quality Review actions', () => {
     if (step === 'discharge') expect(mocks.regen.mock.calls[0].at(-1)).toBe('episode')
     expect(mocks.regen.mock.calls[0].at(step === 'discharge' ? -2 : -1)).toMatchObject({noteId,episodeId:'episode',encounterId,runId,updatedAt:'2026-01-01T00:00:00Z'})
     expect(mocks.publish).toHaveBeenCalledTimes(1)
+    expect(mocks.regen.mock.invocationCallOrder[0]).toBeLessThan(mocks.publish.mock.invocationCallOrder[0])
+    expect(mocks.publish.mock.calls[0].slice(1,4)).toEqual(['case','episode',runId])
   })
   it('reports a surviving issue instead of claiming resolution',async () => {
     mocks.publish.mockResolvedValue({id:'new',findings:[finding]})

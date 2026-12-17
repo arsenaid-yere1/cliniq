@@ -17,7 +17,7 @@ beforeEach(() => {
   mock = createMockSupabase()
   client = mock as unknown as SupabaseClient<Database>
   mockTableResults(mock,{case_quality_reviews:{data:{id:'previous',updated_at:'version',findings:[],finding_overrides:{}},error:null}})
-  mocks.generate.mockResolvedValue({data:{findings:[],coverage_limited:false}})
+  mocks.generate.mockResolvedValue({servingModel:'claude-opus-5-5',data:{findings:[],coverage_limited:false}})
   mocks.collect.mockResolvedValue(snapshot)
   mocks.stable.mockResolvedValue(snapshot)
   mock.rpc.mockImplementation(async (_name,args) => ({data:{id:args.p_action === 'begin' ? 'run' : 'published'},error:null}))
@@ -31,10 +31,15 @@ describe('transactional review orchestration', () => {
   })
   it('reopens a finding that returns after an intervening nondetection',async () => {
     const finding = identifyFinding({rule_id:'symptom_consistency',entity_key:'',severity:'warning',score:5,step:'cross_step',note_id:null,procedure_id:null,encounter_id:null,section_key:null,message:'Returned issue',rationale:null,suggested_tone_hint:null,evidence:[{source_id:'a',field:'first',quote:'Left',missing:false},{source_id:'a',field:'second',quote:'Right',missing:false}]},snapshot,'ai')
-    mocks.generate.mockResolvedValue({data:{findings:[finding],coverage_limited:false}})
+    mocks.generate.mockResolvedValue({servingModel:'claude-opus-5-5',data:{findings:[finding],coverage_limited:false}})
     mockTableResults(mock,{case_quality_reviews:{data:{id:'previous',updated_at:'version',findings:[],finding_overrides:{}},error:null},case_quality_review_runs:{data:[{finding_transitions:[{key:finding.key,outcome:'not_detected'}]}],error:null}})
     expect((await runGroundedReview(client,'case','episode')).data?.id).toBe('published')
     expect(mock.rpc.mock.calls.find(([,args]) => args.p_action === 'publish')?.[1].p_payload.transitions).toEqual([expect.objectContaining({key:finding.key,outcome:'recurring'})])
+  })
+  it.each([undefined,'unexpected'])('rejects missing or unknown attribution %s',async servingModel=>{
+    mocks.generate.mockResolvedValue({servingModel,data:{findings:[],coverage_limited:false}})
+    expect((await runGroundedReview(client,'case','episode')).error).toContain('serving model')
+    expect(mock.rpc.mock.calls.map(([,args])=>args.p_action)).toEqual(['begin','fail'])
   })
   it('records a model failure without replacing the previous review',async () => {
     mocks.generate.mockResolvedValue({error:'Synthetic model failure'})
@@ -51,12 +56,14 @@ describe('transactional review orchestration', () => {
     expect((await runGroundedReview(client,'case','episode')).error).toContain('sources changed')
     expect(mock.rpc.mock.calls.at(-1)?.[1].p_payload.status).toBe('superseded')
   })
-  it('reconciles a publication conflict without repeating the model call',async () => {
+  it.each(['claude-opus-4-7','claude-opus-5-5','claude-sonnet-4-6'])('preserves %s across a publication conflict',async servingModel => {
+    mocks.generate.mockResolvedValue({servingModel,data:{findings:[],coverage_limited:false}})
     let published = 0
     mock.rpc.mockImplementation(async (_name,args) => ({data:args.p_action === 'publish' && published++ === 0 ? {conflict:true} : {id:'result'},error:null}))
     expect((await runGroundedReview(client,'case','episode')).data?.id).toBe('result')
     expect(mocks.generate).toHaveBeenCalledTimes(1)
     expect(mocks.collect).toHaveBeenCalledTimes(2)
+    expect(mock.rpc.mock.calls.filter(([,args])=>args.p_action==='publish').map(([,args])=>args.p_payload.ai_model)).toEqual([servingModel,servingModel])
   })
   it('stops after three disposition conflicts',async () => {
     mock.rpc.mockImplementation(async (_name,args) => ({data:args.p_action === 'publish' ? {conflict:true} : {id:'run'},error:null}))

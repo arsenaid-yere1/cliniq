@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach, afterEach, type Mock } from 'vitest'
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { z } from 'zod'
 import { callClaudeTool } from '@/lib/claude/client'
 import { createMockAnthropic, mockToolUseResponse, makeApiError } from '@/test-utils/anthropic-mock'
@@ -339,5 +339,33 @@ describe('validation failure capture and repair', () => {
     await callClaudeTool({ ...baseOpts(), fallbackModel: 'claude-sonnet-4-6', parse: decisionParse, _client: stub, onValidationFailure: capture })
     expect(capture.mock.calls.map(([event]) => [event.failureOrdinal, event.validationAttempt])).toEqual([[1, 1], [2, 1]])
     random.mockRestore(); warn.mockRestore()
+  })
+})
+
+describe('attempt accounting', () => {
+  it('attributes the accepted repair after exhaustion without retaining content', async () => {
+    const stub = createMockAnthropic()
+    const random = vi.spyOn(Math, 'random').mockReturnValue(0)
+    const onAttempt = vi.fn()
+    for (const status of [429, 529, 529]) stub._create.mockRejectedValueOnce(makeApiError(status, 'secret'))
+    for (const input of [{ value: 1 }, { value: 'secret' }]) {
+      stub._create.mockResolvedValueOnce(mockToolUseResponse({ toolName: 't2', input }))
+    }
+    const result = await callClaudeTool(baseOpts({
+      _client: stub, model: 'claude-opus-5-5', fallbackModel: 'claude-sonnet-4-6',
+      includeServingModel: true, onAttempt,
+    }))
+    random.mockRestore()
+    expect(result.servingModel).toBe('claude-sonnet-4-6')
+    expect(onAttempt.mock.calls.map(([e]) => e.outcome)).toEqual(['api_error','api_error','api_error','validation','accepted'])
+    expect(onAttempt.mock.lastCall?.[0]).toMatchObject({ fallback: true, repair: true, toolCount: 1, usage: { output_tokens: 200 } })
+    expect(JSON.stringify(onAttempt.mock.calls)).not.toContain('secret')
+  })
+
+  it('isolates observer exceptions and keeps non-QC results unchanged', async () => {
+    const stub = createMockAnthropic()
+    stub._create.mockResolvedValue(mockToolUseResponse({toolName:'t2',input:{value:'ok'}}))
+    const result = await callClaudeTool(baseOpts({ _client: stub, onAttempt: () => { throw Error() } }))
+    expect(result).toEqual({data:{value:'ok'},rawResponse:{value:'ok'}})
   })
 })

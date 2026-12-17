@@ -107,3 +107,25 @@ describe('legacy historical source target boundary', () => {
     await generateQualityReviewFromData(input)
   })
 })
+
+describe('independent review flags',()=>{
+  it.each([['true','true'],['false','true'],['true','false'],['false','false']])('V3=%s Opus55=%s',async(v3,enabled)=>{
+    vi.stubEnv('QUALITY_REVIEW_V3_ENABLED',v3)
+    vi.stubEnv('QUALITY_REVIEW_OPUS_55_ENABLED',enabled)
+    try {
+      const {qualityReviewV3Enabled} = await import('../../qc/review-config')
+      const {reviewFixtures} = await import('../evaluation/qc-fixtures')
+      const model = enabled==='true'?'claude-opus-5-5':'claude-opus-4-7'
+      expect(qualityReviewV3Enabled()).toBe(v3==='true')
+      call.mockResolvedValue({error:'routing only'})
+      const fixtures = reviewFixtures()
+      for (const type of ['grounded','legacy']) await fixtures.find(f=>f.category===type)!.invoke()
+      expect(call).toHaveBeenCalledTimes(2)
+      for (const [opts] of call.mock.calls) {
+        expect(opts).toMatchObject({model,includeServingModel:true,toolChoice:{type:'auto'},maxTokens:16000,fallbackModel:'claude-sonnet-4-6'})
+        expect(opts.thinking).toBeUndefined()
+      }
+      expect(countTokens.mock.calls.map(([o])=>o.model)).toEqual([model,'claude-sonnet-4-6'])
+    } finally {vi.unstubAllEnvs()}
+  })
+})

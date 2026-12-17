@@ -119,6 +119,7 @@ describe('runCaseQualityReview', () => {
     mockSupabase = createMockSupabase()
     generateMock.mockReset()
     generateMock.mockResolvedValue({
+      servingModel: 'claude-opus-4-7',
       data: { findings: [], summary: null, overall_assessment: 'clean' },
       rawResponse: { ok: true },
     })
@@ -139,7 +140,8 @@ describe('runCaseQualityReview', () => {
     expect(result.error).toBe('Failed to fetch case details')
   })
 
-  it('writes generation_status=completed on success', async () => {
+  it.each(['claude-opus-4-7','claude-opus-5-5','claude-sonnet-4-6',undefined,'unknown'])('checks the serving model %s on completion', async servingModel => {
+    generateMock.mockResolvedValueOnce({servingModel, data:{findings:[], summary:null, overall_assessment:'clean'}})
     mockTableResults(mockSupabase, defaultTableResults())
     // Insert returns a record id
     const inserts: Array<unknown> = []
@@ -182,6 +184,13 @@ describe('runCaseQualityReview', () => {
     })
 
     const result = await runCaseQualityReview(VALID_CASE_ID)
+    const updates = mockSupabase.from.mock.results.flatMap(r => r.value.update.mock.calls.map(([value]: unknown[]) => value))
+    if (!servingModel || servingModel === 'unknown') {
+      expect(result.error).toContain('serving model')
+      expect(updates).toContainEqual(expect.objectContaining({generation_status:'failed'}))
+      return
+    }
+    expect(updates).toContainEqual(expect.objectContaining({generation_status:'completed',ai_model:servingModel}))
     expect(result.error).toBeUndefined()
     expect(generateMock).toHaveBeenCalledTimes(1)
     // Confirm the processing-row insert went to case_quality_reviews
@@ -192,6 +201,30 @@ describe('runCaseQualityReview', () => {
     expect(reviewInsert!.payload.generation_status).toBe('processing')
     expect(reviewInsert!.payload.case_id).toBe(VALID_CASE_ID)
     expect(reviewInsert!.payload.created_by_user_id).toBe(VALID_USER_ID)
+  })
+
+  it.each(['timeout','invalid attribution','conflict','insert failure','success'])('retains the last completed review until atomic publication: %s', async scenario => {
+    const prior = {id:'prior',generation_status:'completed',updated_at:'2026-01-01',finding_overrides:{}}
+    mockTableResults(mockSupabase,{...defaultTableResults(),case_quality_reviews:{data:prior,error:null}})
+    if(scenario==='timeout') generateMock.mockResolvedValueOnce({error:'timeout'})
+    if(scenario==='invalid attribution') generateMock.mockResolvedValueOnce({data:{findings:[]}})
+    mockSupabase.rpc.mockResolvedValue({
+      data: scenario==='conflict'?{conflict:true}:{id:'new'},
+      error:scenario==='insert failure'?{message:'failed'}:null,
+    })
+    const result=await runCaseQualityReview(VALID_CASE_ID)
+    for(const call of mockSupabase.from.mock.results){
+      expect(call.value.update).not.toHaveBeenCalled()
+      expect(call.value.insert).not.toHaveBeenCalled()
+    }
+    if(scenario==='timeout'||scenario==='invalid attribution') expect(mockSupabase.rpc).not.toHaveBeenCalled()
+    else expect(mockSupabase.rpc).toHaveBeenCalledWith('quality_review_run',expect.objectContaining({
+      p_action:'replace_legacy',p_payload:expect.objectContaining({
+        expected_review_id:prior.id,expected_updated_at:prior.updated_at,ai_model:'claude-opus-4-7',
+      })
+    }))
+    if(scenario==='success') expect(result.data?.id).toBe('new')
+    else expect(result.error).toBeTruthy()
   })
 
   it('writes generation_status=failed when generator errors', async () => {
@@ -367,6 +400,7 @@ describe('gatherSourceData — painManagementStart flag', () => {
     mockSupabase = createMockSupabase()
     generateMock.mockReset()
     generateMock.mockResolvedValue({
+      servingModel: 'claude-opus-4-7',
       data: { findings: [], summary: null, overall_assessment: 'clean' },
       rawResponse: { ok: true },
     })

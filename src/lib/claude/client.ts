@@ -23,7 +23,22 @@ export const anthropic = new Anthropic({
 
 export type ClaudeMessage = Anthropic.Messages.MessageParam
 
+export type ClaudeAttempt = {
+  requested: string
+  served?: string
+  elapsedMs: number
+  repair: boolean
+  fallback: boolean
+  outcome: 'accepted' | 'validation' | 'truncated' | 'missing_tool' | 'timeout' | 'api_error' | 'parse_error'
+  toolCount: number
+  tool?: string
+  stop?: Anthropic.Message['stop_reason']
+  usage?: Pick<Anthropic.Messages.Usage, 'input_tokens' | 'output_tokens' | 'cache_read_input_tokens' | 'cache_creation_input_tokens'>
+}
+
 export interface CallClaudeToolOptions<TOutput> {
+  onAttempt?: (event: ClaudeAttempt) => void | Promise<void>
+  includeServingModel?: boolean
   model: `claude-${string}`
   // Optional fallback model invoked once if `model` exhausts API retries
   // with a retryable error (overloaded_error / 529, 5xx, network reset).
@@ -60,10 +75,12 @@ export interface CallClaudeToolOptions<TOutput> {
 
 export interface CallClaudeToolSuccess<TOutput> {
   data: TOutput
+  servingModel?: string
   rawResponse: unknown
   error?: undefined
 }
 export interface CallClaudeToolFailure {
+  servingModel?: undefined
   data?: undefined
   rawResponse?: unknown
   error: string
@@ -88,7 +105,7 @@ export async function callClaudeTool<TOutput>(
     primary._retryableExhaust
   ) {
     console.warn(
-      `[claude] primary model ${opts.model} exhausted retries (${primary.error}); falling back to ${opts.fallbackModel}`,
+      `[claude] primary model ${opts.model} exhausted retries; falling back to ${opts.fallbackModel}`,
     )
     const fallback = await callClaudeToolForModel(opts, opts.fallbackModel, run)
     return stripInternal(fallback)
@@ -126,6 +143,29 @@ async function callClaudeToolForModel<TOutput>(
     let apiResponse: Anthropic.Message | null = null
     let lastApiError: unknown
 
+    let started = 0
+    function observe(outcome: ClaudeAttempt['outcome']) {
+      if (!opts.onAttempt) return
+      const tools = apiResponse?.content.filter(b => b.type === 'tool_use') ?? []
+      const usage = apiResponse?.usage
+      try {
+        const pending = opts.onAttempt({
+          requested: model, served: apiResponse?.model, elapsedMs: Date.now() - started,
+          repair: zodAttempt > 0, fallback: model !== opts.model, outcome,
+          stop: apiResponse?.stop_reason, toolCount: tools.length,
+          tool: tools.length ? (tools[0].name === opts.toolName ? opts.toolName : 'unexpected') : undefined,
+          usage: usage && {
+            input_tokens: usage.input_tokens, output_tokens: usage.output_tokens,
+            cache_read_input_tokens: usage.cache_read_input_tokens,
+            cache_creation_input_tokens: usage.cache_creation_input_tokens,
+          },
+        })
+        void Promise.resolve(pending).catch(() => {})
+      } catch {
+        // Measurement must never change retry or validation behavior.
+      }
+    }
+
     while (apiAttempt <= API_RETRY_ATTEMPTS) {
       try {
         const validationFeedback = lastValidationError
@@ -136,6 +176,7 @@ async function callClaudeToolForModel<TOutput>(
           opts.cacheSystem
             ? [{ type: 'text', text: systemText, cache_control: { type: 'ephemeral' } }]
             : systemText
+        started = Date.now()
         const stream: ReturnType<Anthropic['messages']['stream']> = client.messages.stream({
           model,
           max_tokens: opts.maxTokens,
@@ -165,6 +206,8 @@ async function callClaudeToolForModel<TOutput>(
         apiResponse = await stream.finalMessage()
         break
       } catch (err) {
+        observe(err instanceof Anthropic.APIConnectionTimeoutError ||
+          (err instanceof Error && /timed out|timeout|etimedout/i.test(err.message)) ? 'timeout' : 'api_error')
         lastApiError = err
         const retryable = isRetryableApiError(err)
         if (!retryable) {
@@ -190,6 +233,7 @@ async function callClaudeToolForModel<TOutput>(
     logUsage(model, apiResponse.usage)
 
     if (apiResponse.stop_reason === 'max_tokens') {
+      observe('truncated')
       return {
         error: `Claude hit max_tokens (${opts.maxTokens}) before finishing tool output. Raise maxTokens or shorten input.`,
         rawResponse: apiResponse,
@@ -198,14 +242,22 @@ async function callClaudeToolForModel<TOutput>(
 
     const toolBlock = apiResponse.content.find((b) => b.type === 'tool_use')
     if (!toolBlock || toolBlock.type !== 'tool_use') {
+      observe('missing_tool')
       return { error: 'No tool use response from Claude', rawResponse: apiResponse }
     }
 
     const raw = toolBlock.input as Record<string, unknown>
     lastRaw = raw
-    const parsed = opts.parse(raw)
+    let parsed
+    try {
+      parsed = opts.parse(raw)
+    } catch (error) {
+      observe('parse_error')
+      throw error
+    }
+    observe(parsed.success ? 'accepted' : 'validation')
     if (parsed.success) {
-      return { data: parsed.data, rawResponse: raw }
+      return { data: parsed.data, rawResponse: raw, ...(opts.includeServingModel ? { servingModel: apiResponse.model } : {}) }
     }
 
     lastValidationError = parsed.error
@@ -281,7 +333,6 @@ function sleep(ms: number) {
 // logs. Replacement with structured Sentry/pino logging is tracked in the
 // architecture-improvements plan §3 (observability).
 function logUsage(model: string, usage: Anthropic.Messages.Usage) {
-  // eslint-disable-next-line no-console
   console.info('[claude]', {
     model,
     input_tokens: usage.input_tokens,

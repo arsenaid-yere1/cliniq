@@ -19,3 +19,10 @@ export function consistencySnapshot(fixture: typeof consistencyFixtures[number],
   const sections={subjective:fixture.first,[fixture.field ?? 'assessment']:conflict ? fixture.conflict : fixture.control}
   return {version:'qc-v3',case_id:'synthetic',episode_id:'synthetic-episode',episode_status:'active',coverage:{complete:true,limitations:[]},versions:[],notes:[{id,step:'pain_follow_up',episode_id:'synthetic-episode',encounter_id:encounter,procedure_id:null,status:'draft',date:'2026-01-02',sections,context:{},decision:{state:'absent',decision:null,details:null,reviewed_plan:null,visit_date:null}}],sources:[{id:`pain_follow_up_notes:${id}`,type:'pain_follow_up_notes',scope:'episode',date:'2026-01-02',fields:sections}]}
 }
+
+export function largeConsistencySnapshot() {
+  const fixture = consistencyFixtures.find(item => item.rule === 'anatomy_consistency')!
+  const snapshot = consistencySnapshot(fixture,true)
+  snapshot.notes[0].sections.subjective += '\n' + 'Historical education entry: the documented plan was reviewed with the patient.\n'.repeat(4000)
+  return snapshot
+}

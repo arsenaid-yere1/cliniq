@@ -6,8 +6,8 @@ import { validateLegacyReviewTarget } from '@/lib/qc/legacy-review-target'
 
 import { RETURN_TELE_VISITS_ENABLED } from '@/lib/features/return-tele-visits'
 import { computeFindingHash } from '@/lib/qc/review-finding-hash'
-import { qualityReviewV3Enabled } from '@/lib/qc/review-config'
-import { runGroundedReview, loadPublishedReview } from '@/lib/qc/review-service'
+import { isReviewServingModel, qualityReviewV3Enabled } from '@/lib/qc/review-config'
+import { runGroundedReview, loadPublishedReview, reviewOperation } from '@/lib/qc/review-service'
 import { collectReviewSnapshot, reviewSourceHash } from '@/lib/qc/review-source'
 import { deriveReviewAssessment } from '@/lib/qc/review-findings'
 import { createClient } from '@/lib/supabase/server'
@@ -352,78 +352,77 @@ export async function runCaseQualityReview(caseId: string): Promise<{data?:{id:s
     return { error: gatherError || 'Failed to gather source data' }
   }
 
-  const published = await loadPublishedReview(supabase,caseId,episode.id)
-  if (published?.review_version === 'qc-v3') return {error:'Quality Review writes are paused; the last successful review is preserved'}
+  const published = await loadPublishedReview(supabase, caseId, episode.id)
+  if (published?.review_version === 'qc-v3')
+    return { error: 'Quality Review writes are paused; the last successful review is preserved' }
 
-  // Capture prior overrides BEFORE soft-deleting the old row. Carry forward
-  // the provider's review work into the new row (acks/edits/dismisses
-  // preserved when the underlying finding still appears in the new run;
-  // auto-resolved when the finding goes away). Already-resolved entries
-  // remain resolved across the boundary.
-  const { data: prior } = await supabase
-    .from('case_quality_reviews')
-    .select('finding_overrides')
-    .eq('case_id', caseId)
-    .eq('episode_id', episode.id)
-    .is('deleted_at', null)
-    .maybeSingle()
-  const priorOverrides: FindingOverridesMap =
-    (prior?.finding_overrides as FindingOverridesMap) ?? {}
-
-  // Soft-delete existing active row.
-  await supabase
-    .from('case_quality_reviews')
-    .update({ deleted_at: new Date().toISOString(), updated_by_user_id: user.id })
-    .eq('case_id', caseId)
-    .eq('episode_id', episode.id)
-    .is('deleted_at', null)
-
+  // Do not touch a completed review (including its dispositions) until the
+  // replacement has passed validation. The RPC fences the final swap.
+  const previous = published?.generation_status === 'completed' ? published : null
+  const priorOverrides = (published?.finding_overrides ?? {}) as FindingOverridesMap
   const sourceHash = computeSourceHash(inputData)
-  const { data: record, error: insertError } = await supabase
-    .from('case_quality_reviews')
-    .insert({
-      case_id: caseId,
-      episode_id: episode.id,
-      generation_status: 'processing',
-      generation_attempts: 1,
-      source_data_hash: sourceHash,
-      sections_done: 0,
-      sections_total: QUALITY_REVIEW_SECTIONS_TOTAL,
-      created_by_user_id: user.id,
-      updated_by_user_id: user.id,
-    })
-    .select('id')
-    .single()
-
-  if (insertError || !record) {
-    if (insertError?.code === '23505') {
-      return { error: 'QC review already in progress — please wait a moment and try again.' }
+  let processingId: string | undefined
+  if (!previous) {
+    if (published) {
+      const { error } = await supabase
+        .from('case_quality_reviews')
+        .update({ deleted_at: new Date().toISOString(), updated_by_user_id: user.id })
+        .eq('id', published.id)
+        .eq('updated_at', published.updated_at)
+        .is('deleted_at', null)
+      if (error) return { error: 'Unable to retire the failed review' }
     }
-    return { error: 'Failed to create review record' }
+    const { data: inserted, error: insertError } = await supabase
+      .from('case_quality_reviews')
+      .insert({
+        case_id: caseId,
+        episode_id: episode.id,
+        generation_status: 'processing',
+        generation_attempts: 1,
+        source_data_hash: sourceHash,
+        sections_done: 0,
+        sections_total: QUALITY_REVIEW_SECTIONS_TOTAL,
+        created_by_user_id: user.id,
+        updated_by_user_id: user.id,
+      })
+      .select('id')
+      .single()
+
+    if (insertError || !inserted) {
+      if (insertError?.code === '23505') {
+        return { error: 'QC review already in progress — please wait a moment and try again.' }
+      }
+      return { error: 'Failed to create review record' }
+    }
+
+    processingId = inserted.id
   }
 
   // Throttled progress writer (mirror case-summaries.ts).
   let lastProgressWriteAt = 0
   let lastWrittenCount = 0
   const writeProgress = async (count: number) => {
-    if (count <= lastWrittenCount) return
+    if (!processingId || count <= lastWrittenCount) return
     const now = Date.now()
     if (now - lastProgressWriteAt < 500) return
     lastProgressWriteAt = now
     lastWrittenCount = count
-    await supabase
-      .from('case_quality_reviews')
-      .update({ sections_done: count })
-      .eq('id', record.id)
+    await supabase.from('case_quality_reviews').update({ sections_done: count }).eq('id', processingId)
   }
 
   const result = await generateQualityReviewFromData(inputData, (completedKeys) =>
     writeProgress(completedKeys.length),
   )
 
-  const targetError = result.data?.findings.map(finding => validateLegacyReviewTarget(finding, inputData)).find(Boolean)
+  const targetError = result.data?.findings
+    .map((finding) => validateLegacyReviewTarget(finding, inputData))
+    .find(Boolean)
   if (targetError) result.error = targetError
+  if (result.data && !result.error && !isReviewServingModel(result.servingModel)) {
+    result.error = 'Unrecognized Quality Review serving model'
+  }
   if (result.error || !result.data) {
+    if (!processingId) return { error: result.error || 'Review generation failed' }
     await supabase
       .from('case_quality_reviews')
       .update({
@@ -432,7 +431,7 @@ export async function runCaseQualityReview(caseId: string): Promise<{data?:{id:s
         raw_ai_response: result.rawResponse || null,
         updated_by_user_id: user.id,
       })
-      .eq('id', record.id)
+      .eq('id', processingId)
     revalidatePath(`/patients/${caseId}/qc`)
     return { error: result.error || 'Review generation failed' }
   }
@@ -446,48 +445,21 @@ export async function runCaseQualityReview(caseId: string): Promise<{data?:{id:s
     ...validateExternalCauseChain(inputData),
     ...validateSeventhCharacterIntegrity(inputData),
   ]
-  const deterministicHashes = new Set(
-    deterministicFindings.map((f) => computeFindingHash(f)),
-  )
+  const deterministicHashes = new Set(deterministicFindings.map((f) => computeFindingHash(f)))
   const llmFindings: QualityFinding[] = (result.data.findings ?? []).filter(
     (f) =>
       !deterministicHashes.has(computeFindingHash(f as QualityFinding)) &&
       f.section_key !== SECTION_QC_EXTERNAL_CAUSE_CHAIN &&
       f.section_key !== SECTION_QC_SEVENTH_CHARACTER_INTEGRITY,
   ) as QualityFinding[]
-  const mergedFindings: QualityFinding[] = [
-    ...deterministicFindings,
-    ...llmFindings,
-  ]
-
-  console.log(
-    `[qc] case=${caseId} llm_findings=${result.data.findings?.length ?? 0} deterministic=${deterministicFindings.length} merged=${mergedFindings.length}`,
-  )
-
-  await supabase
-    .from('case_quality_reviews')
-    .update({
-      findings: mergedFindings,
-      summary: result.data.summary,
-      overall_assessment: result.data.overall_assessment,
-      ai_model: 'claude-opus-4-7',
-      raw_ai_response: result.rawResponse || null,
-      generation_status: 'completed',
-      generated_at: new Date().toISOString(),
-      sections_done: QUALITY_REVIEW_SECTIONS_TOTAL,
-      source_data_hash: sourceHash,
-      updated_by_user_id: user.id,
-    })
-    .eq('id', record.id)
+  const mergedFindings: QualityFinding[] = [...deterministicFindings, ...llmFindings]
 
   // Carry-over merge. For every entry in priorOverrides:
   //   - status='resolved' → preserve verbatim (resolution sticky across runs)
   //   - finding hash present in new findings → preserve user's ack/edit/dismiss state
   //   - finding hash absent → flip to 'resolved' with resolution_source='auto_recheck'
   //     (finding the override targeted is gone — drift fixed)
-  const newFindingHashes = new Set<string>(
-    mergedFindings.map((f) => computeFindingHash(f)),
-  )
+  const newFindingHashes = new Set<string>(mergedFindings.map((f) => computeFindingHash(f)))
   const mergedOverrides: FindingOverridesMap = {}
   const now = new Date().toISOString()
   for (const [hash, entry] of Object.entries(priorOverrides)) {
@@ -506,15 +478,46 @@ export async function runCaseQualityReview(caseId: string): Promise<{data?:{id:s
       }
     }
   }
-  if (Object.keys(mergedOverrides).length > 0) {
-    await supabase
-      .from('case_quality_reviews')
-      .update({ finding_overrides: mergedOverrides })
-      .eq('id', record.id)
+  const completed = {
+    findings: mergedFindings,
+    finding_overrides: mergedOverrides,
+    summary: result.data.summary,
+    overall_assessment: result.data.overall_assessment,
+    ai_model: result.servingModel,
+    raw_ai_response: result.rawResponse || null,
   }
-
+  let id = processingId
+  if (previous) {
+    try {
+      const saved = await reviewOperation(supabase, 'replace_legacy', caseId, episode.id, {
+        ...completed,
+        source_hash: sourceHash,
+        expected_review_id: previous.id,
+        expected_updated_at: previous.updated_at,
+      })
+      if (saved.conflict || typeof saved.id !== 'string')
+        return { error: 'Review changed during generation. Reload and retry.' }
+      id = saved.id
+    } catch {
+      return { error: 'Unable to publish the replacement review. Reload to check the last saved review.' }
+    }
+  } else if (processingId) {
+    const { error } = await supabase
+      .from('case_quality_reviews')
+      .update({
+        ...completed,
+        generation_status: 'completed',
+        generated_at: now,
+        sections_done: QUALITY_REVIEW_SECTIONS_TOTAL,
+        source_data_hash: sourceHash,
+        updated_by_user_id: user.id,
+      })
+      .eq('id', processingId)
+    if (error) return { error: 'Unable to save the generated review' }
+  }
+  if (!id) return { error: 'Review ID missing' }
   revalidatePath(`/patients/${caseId}/qc`)
-  return { data: { id: record.id } }
+  return { data: { id } }
 }
 
 export async function getCaseQualityReview(caseId: string) {
